@@ -1,0 +1,2549 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ServiBot M-1 — Visor 3D Interactivo | Prototipo Fase III</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            studio: '#eef2f6',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #eef2f6;
+      color: #0f172a;
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    /* 2D Pin Overlays synced to 3D */
+    .pin-marker {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.2s ease, background-color 0.15s ease;
+      user-select: none;
+    }
+    .pin-marker:hover {
+      transform: translate(-50%, -50%) scale(1.15);
+      z-index: 30 !important;
+    }
+    .pin-marker.active {
+      transform: translate(-50%, -50%) scale(1.22);
+      z-index: 40 !important;
+    }
+
+    /* Dimension labels */
+    .dim-label {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    /* Range slider styling */
+    input[type="range"].cad-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      background: #cbd5e1;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"].cad-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #2563eb;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+    }
+    input[type="range"].cad-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #2563eb;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+    }
+  </style>
+
+  <!-- Three.js ES Modules Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="flex h-screen w-screen overflow-hidden bg-[#eef2f6]">
+
+  <!-- MAIN 3D VIEWPORT CONTAINER -->
+  <main id="viewport-container" class="relative flex-1 min-w-0 h-full overflow-hidden">
+    <!-- Three.js Canvas Mount -->
+    <div id="canvas-mount" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+    <!-- 2D Projected Pins Layer -->
+    <div id="pins-layer" class="pointer-events-none absolute inset-0 overflow-hidden z-10"></div>
+
+    <!-- 2D Projected Dimension Labels Layer -->
+    <div id="dims-layer" class="pointer-events-none absolute inset-0 overflow-hidden z-10 hidden"></div>
+
+    <!-- TOP-LEFT FLOATING CAD TOOLBAR -->
+    <div id="cad-toolbar" class="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-2 max-w-[calc(100%-150px)] sm:max-w-none">
+      <div class="flex flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl p-1.5 shadow-sm">
+        <!-- Exploded View Toggle -->
+        <button id="btn-explode" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+          <span>Vista Explotada</span>
+        </button>
+
+        <!-- X-Ray Toggle -->
+        <button id="btn-xray" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+          <span>Rayos X</span>
+        </button>
+
+        <!-- Labels Toggle -->
+        <button id="btn-labels" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white shadow-xs transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
+          <span>Etiquetas</span>
+        </button>
+
+        <!-- Dimensions Toggle -->
+        <button id="btn-dims" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8h16M4 16h16M8 4v16M16 4v16"/></svg>
+          <span>Cotas</span>
+        </button>
+
+        <div class="w-px h-5 bg-slate-200 mx-0.5 hidden sm:block"></div>
+
+        <!-- Start Delivery Simulation Button -->
+        <button id="btn-start-sim" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors">
+          <span>▶ Simular Entrega</span>
+        </button>
+      </div>
+
+      <!-- Exploded Slider Bar -->
+      <div id="explode-slider-box" class="flex items-center gap-2.5 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl px-3 py-2 shadow-sm w-64">
+        <span class="text-[11px] font-medium text-slate-500 whitespace-nowrap">Despiece</span>
+        <input id="explode-slider" type="range" min="0" max="100" value="0" class="cad-slider flex-1" />
+        <span id="explode-value" class="font-mono text-[11px] font-semibold text-slate-700 w-8 text-right">0%</span>
+      </div>
+    </div>
+
+    <!-- SIMULATION MODE TOP BAR (HIDDEN BY DEFAULT) -->
+    <div id="sim-topbar" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl px-4 py-2 shadow-md max-w-[94%]">
+      <div class="flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span id="sim-status-badge" class="text-xs font-semibold text-slate-800 whitespace-nowrap">Simulación: Robot en camino...</span>
+      </div>
+      <div class="w-px h-4 bg-slate-200"></div>
+      <button id="btn-exit-sim" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-red-50 hover:text-red-700 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap">
+        ✕ Salir de Simulación
+      </button>
+    </div>
+
+    <!-- SIMULATION ROBOT VOICE / STATUS BUBBLE (BOTTOM-CENTER) -->
+    <div id="sim-voice-bubble" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg bg-white/95 backdrop-blur-md border-2 border-blue-200 rounded-2xl px-3.5 py-2.5 shadow-lg transition-all duration-200">
+      <div class="flex items-center gap-2.5">
+        <div id="sim-voice-icon" class="flex-shrink-0 w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">🤖</div>
+        <div class="min-w-0 flex-1">
+          <div id="sim-voice-title" class="text-[10px] font-bold uppercase tracking-wider text-blue-600">Altavoz ServiBot M-1</div>
+          <p id="sim-voice-text" class="text-xs font-medium text-slate-800 mt-0.5 leading-snug"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- SIMULATION COMPLETE FLOATING CARD -->
+    <div id="sim-complete-card" class="hidden absolute inset-0 z-30 flex items-center justify-center bg-slate-900/20 backdrop-blur-[2px] p-4">
+      <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xl max-w-sm w-full text-center">
+        <div class="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mx-auto mb-3">✓</div>
+        <h3 class="text-base font-bold text-slate-900">Entrega completada</h3>
+        <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
+          ServiBot M-1 confirmó el retiro mediante su sensor de peso y regresó de forma autónoma a la cocina.
+        </p>
+        <div class="flex flex-col gap-2 mt-5">
+          <button id="btn-sim-again" type="button" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors">
+            ↻ Simular otra entrega
+          </button>
+          <button id="btn-sim-back" type="button" class="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors">
+            ← Volver al visor técnico 3D
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOP-RIGHT FLOATING REOPEN SIDEBAR BUTTON (VISIBLE ONLY WHEN PANEL IS HIDDEN) -->
+    <button id="btn-open-sidebar" type="button" title="Abrir Panel Técnico" class="hidden absolute top-3 right-3 sm:top-4 sm:right-4 z-20 flex items-center gap-1.5 px-3 py-2 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 shadow-sm transition-colors">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      <span>Ver información</span>
+    </button>
+
+    <!-- BOTTOM-CENTER CAMERA PRESETS PILL BAR -->
+    <div id="cam-presets-bar" class="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 max-w-[94%] overflow-x-auto">
+      <div class="flex items-center gap-1 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-full p-1 shadow-sm whitespace-nowrap">
+        <button data-cam="iso" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium bg-blue-600 text-white transition-colors">Isométrica</button>
+        <button data-cam="front" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">Frontal</button>
+        <button data-cam="side" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">Lateral</button>
+        <button data-cam="back" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">Posterior</button>
+        <button data-cam="top" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">Superior</button>
+      </div>
+    </div>
+
+    <!-- SUBTLE INTERACTION HINT (BOTTOM-LEFT DESKTOP) -->
+    <div id="interaction-hint" class="hidden xl:flex items-center gap-2 absolute bottom-4 left-4 z-10 text-[11px] text-slate-500 bg-white/85 backdrop-blur-xs border border-slate-200/80 rounded-lg px-2.5 py-1">
+      <span>Arrastrar: rotar</span>
+      <span class="text-slate-300">•</span>
+      <span>Rueda: zoom</span>
+      <span class="text-slate-300">•</span>
+      <span>Clic en pieza: inspeccionar</span>
+    </div>
+  </main>
+
+  <!-- RIGHT TECHNICAL INSPECTOR SIDEBAR (OPEN BY DEFAULT) -->
+  <aside id="inspector-sidebar" class="fixed md:relative right-0 top-0 z-30 h-full w-[340px] sm:w-[360px] flex-shrink-0 bg-white border-l border-slate-200 flex flex-col shadow-xl md:shadow-none transition-transform duration-200 ease-out">
+    <!-- Sidebar Header -->
+    <div class="px-5 pt-4 pb-3 border-b border-slate-200 bg-slate-50/80">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">Prototipo 3D • Fase III</span>
+          <span class="font-mono text-[10px] text-slate-400">UGB</span>
+        </div>
+        <button id="btn-hide-sidebar" type="button" title="Ocultar panel técnico" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 transition-colors">
+          <span>Ocultar</span>
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+      <h1 class="text-lg font-bold text-slate-900 mt-1.5 tracking-tight">ServiBot M-1</h1>
+      <p class="text-xs text-slate-500">Robot Mesero Portabandejas Autónomo</p>
+
+      <!-- Tabs -->
+      <div class="grid grid-cols-2 gap-1 mt-3 bg-slate-200/60 p-1 rounded-lg">
+        <button id="tab-parts" type="button" class="py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs transition-all">Componentes (12)</button>
+        <button id="tab-specs" type="button" class="py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition-all">Ficha y Funciones</button>
+      </div>
+    </div>
+
+    <!-- TAB 1: COMPONENTES (12) -->
+    <div id="panel-parts" class="flex-1 flex flex-col overflow-hidden">
+      <!-- Selected Component Detail Card -->
+      <div id="part-detail-card" class="hidden border-b border-slate-200 bg-slate-50/95 p-4 max-h-[54%] overflow-y-auto">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span id="detail-num" class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-blue-600 text-white font-mono text-xs font-semibold">1</span>
+            <span id="detail-cat" class="inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Externo</span>
+          </div>
+          <button id="btn-close-detail" type="button" class="text-xs text-slate-400 hover:text-slate-700 px-1.5 py-0.5 rounded hover:bg-slate-200/60">✕</button>
+        </div>
+        <h2 id="detail-name" class="text-sm font-bold text-slate-900 mt-2 leading-snug">Nombre de la pieza</h2>
+
+        <div class="mt-3 space-y-2.5 text-xs">
+          <div>
+            <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Material previsto / Componente</span>
+            <p id="detail-material" class="text-slate-700 mt-0.5 leading-relaxed"></p>
+          </div>
+          <div>
+            <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Función específica</span>
+            <p id="detail-function" class="text-slate-700 mt-0.5 leading-relaxed"></p>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-lg p-2.5">
+            <span class="block text-[10px] font-semibold uppercase tracking-wider text-blue-600">Correspondencia Fase I / Seguridad</span>
+            <p id="detail-safety" class="text-slate-600 mt-0.5 leading-relaxed"></p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 mt-3">
+          <button id="btn-focus-part" type="button" class="flex-1 py-1.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors">Enfocar pieza</button>
+          <button id="btn-reset-view" type="button" class="py-1.5 px-3 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium transition-colors">Restablecer</button>
+        </div>
+      </div>
+
+      <!-- Grouped Parts List -->
+      <div id="parts-list" class="flex-1 overflow-y-auto p-3 space-y-4"></div>
+    </div>
+
+    <!-- TAB 2: FICHA Y FUNCIONES -->
+    <div id="panel-specs" class="hidden flex-1 overflow-y-auto p-4 space-y-4">
+      <!-- Prototype Summary -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+        <h3 class="text-xs font-bold text-slate-900">Resumen del Prototipo</h3>
+        <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
+          <strong>ServiBot M-1</strong> es un robot mesero portabandejas autónomo diseñado para restaurantes de servicio rápido y comedores comerciales. Optimiza el traslado de pedidos desde cocina hasta las mesas mediante navegación SLAM 360°, evitando obstáculos en tiempo real y garantizando seguridad física y privacidad por diseño.
+        </p>
+      </div>
+
+      <!-- General Technical Specs Grid -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Dimensiones y Capacidades</h3>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+            <span class="block text-[10px] text-slate-500">Alto</span>
+            <span class="font-mono text-xs font-semibold text-slate-900">128 cm</span>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+            <span class="block text-[10px] text-slate-500">Ancho</span>
+            <span class="font-mono text-xs font-semibold text-slate-900">52 cm</span>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+            <span class="block text-[10px] text-slate-500">Profundidad</span>
+            <span class="font-mono text-xs font-semibold text-slate-900">54 cm</span>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+            <span class="block text-[10px] text-slate-500">Peso aprox.</span>
+            <span class="font-mono text-xs font-semibold text-slate-900">55 kg</span>
+          </div>
+          <div class="col-span-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex items-center justify-between">
+            <span class="text-[11px] text-slate-500">Capacidad de carga</span>
+            <span class="font-mono text-xs font-semibold text-slate-900">40 kg (4 bandejas × 10 kg)</span>
+          </div>
+          <div class="col-span-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex items-center justify-between">
+            <span class="text-[11px] text-slate-500">Autonomía / Velocidad</span>
+            <span class="font-mono text-xs font-semibold text-slate-900">10–12 h • 0.5–1.2 m/s</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Correspondencia de Funciones -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Correspondencia: Funciones y Piezas</h3>
+        <div id="functions-list" class="space-y-2.5"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN APPLICATION SCRIPT -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // 1. TECHNICAL DATA: 12 PARTS (8 EXTERNAL + 4 INTERNAL) & FUNCTIONS
+    // =========================================================================
+    const PARTS_DATA = [
+      {
+        id: 'screen',
+        num: 1,
+        name: 'Pantalla Táctil Interactiva 10.1"',
+        category: 'external',
+        material: 'Vidrio templado capacitivo + marco en policarbonato ABS ignífugo',
+        func: 'Interfaz humano-robot (HRI) para asignar mesas, mostrar el estado de entrega, indicar el color de bandeja asignada y confirmar retiros mediante toque.',
+        safety: 'Permite confirmación explícita del usuario sin recopilar datos biométricos ni información personal (privacidad por diseño).',
+        anchorLocal: new THREE.Vector3(0.145, 1.275, 0.055),
+        explodedOffset: new THREE.Vector3(0, 0.14, 0.34),
+        focusTarget: new THREE.Vector3(0, 1.195, 0.035),
+        focusCamOffset: new THREE.Vector3(0.35, 0.14, 0.65)
+      },
+      {
+        id: 'estop',
+        num: 2,
+        name: 'Botón de Paro de Emergencia (E-Stop)',
+        category: 'external',
+        material: 'Polímero industrial rojo/amarillo con contacto electromecánico NC (Normalmente Cerrado)',
+        func: 'Corta físicamente la alimentación a los motores motrices y activa los frenos electromagnéticos de forma instantánea ante cualquier incidente.',
+        safety: 'Control de seguridad física obligatorio (Fase II): detiene el desplazamiento autónomo en menos de 0.3 segundos.',
+        anchorLocal: new THREE.Vector3(0, 1.33, -0.14),
+        explodedOffset: new THREE.Vector3(0, 0.28, -0.05),
+        focusTarget: new THREE.Vector3(0, 1.30, -0.14),
+        focusCamOffset: new THREE.Vector3(0.38, 0.25, 0.48)
+      },
+      {
+        id: 'shell',
+        num: 3,
+        name: 'Carcasa Estructural y Columna Portante',
+        category: 'external',
+        material: 'Policarbonato ABS grado alimenticio de fácil desinfección + chasis interno de aluminio 6061',
+        func: 'Protege la electrónica interna contra derrames, golpes leves y polvo, además de dar rigidez estructural a los cuatro niveles de carga.',
+        safety: 'Bordes redondeados antilesiones y recubrimiento antibacteriano apto para entornos de restaurantes.',
+        anchorLocal: new THREE.Vector3(-0.21, 0.96, -0.18),
+        explodedOffset: new THREE.Vector3(0, 0.06, -0.36),
+        focusTarget: new THREE.Vector3(0, 0.78, -0.14),
+        focusCamOffset: new THREE.Vector3(-0.95, 0.25, -0.95)
+      },
+      {
+        id: 'trays',
+        num: 4,
+        name: 'Bandejas Portaplatos con Tiras LED (4 Niveles)',
+        category: 'external',
+        material: 'Polipropileno reforzado con tapete de silicona antideslizante y difusor acrílico RGB',
+        func: 'Transportan hasta 10 kg por nivel (40 kg totales). Las tiras LED iluminan en un color único la bandeja correspondiente al cliente y alertan en rojo ante retiros erróneos.',
+        safety: 'Superficie antideslizante con reborde perimetral que previene caídas de bebidas y alimentos calientes.',
+        anchorLocal: new THREE.Vector3(-0.21, 0.82, 0.24),
+        explodedOffset: new THREE.Vector3(0, 0.02, 0.42),
+        focusTarget: new THREE.Vector3(0, 0.72, 0.10),
+        focusCamOffset: new THREE.Vector3(-0.75, 0.24, 0.95)
+      },
+      {
+        id: 'depthSensors',
+        num: 5,
+        name: 'Sensores de Profundidad RGB-D y Ultrasónicos',
+        category: 'external',
+        material: 'Módulos ópticos infrarrojos 3D (sin grabación de video) y transductores ultrasónicos 40 kHz',
+        func: 'Detectan obstáculos tridimensionales (sillas, niños, mesas sobresalientes y objetos transparentes) para recalcular rutas en tiempo real.',
+        safety: 'Procesamiento local efímero de nubes de puntos sin almacenamiento de imágenes, cumpliendo protección de datos personales.',
+        anchorLocal: new THREE.Vector3(0.0, 0.27, 0.24),
+        explodedOffset: new THREE.Vector3(0, 0.0, 0.34),
+        focusTarget: new THREE.Vector3(0, 0.27, 0.22),
+        focusCamOffset: new THREE.Vector3(0.45, 0.16, 0.72)
+      },
+      {
+        id: 'lidarBumper',
+        num: 6,
+        name: 'Escáner LiDAR 360° y Parachoques Sensible',
+        category: 'external',
+        material: 'Láser Clase 1 seguro para la vista + visor de policarbonato + banda perimetral de caucho TPE con microinterruptores',
+        func: 'Realiza mapeo y localización simultánea (SLAM) de 360° hasta 15 m de alcance; el parachoques detiene el avance ante cualquier contacto físico imprevisto.',
+        safety: 'Doble capa de seguridad anticolisión (preventiva por láser y reactiva por contacto físico).',
+        anchorLocal: new THREE.Vector3(0.16, 0.17, 0.27),
+        explodedOffset: new THREE.Vector3(0, -0.04, 0.26),
+        focusTarget: new THREE.Vector3(0, 0.16, 0.08),
+        focusCamOffset: new THREE.Vector3(0.68, 0.26, 0.78)
+      },
+      {
+        id: 'wheels',
+        num: 7,
+        name: 'Sistema de Rodamiento (2 Motrices + 4 Locas)',
+        category: 'external',
+        material: 'Neumáticos de poliuretano de alta tracción sin marcas + rines de aluminio y horquillas de acero',
+        func: 'Proporciona tracción diferencial silenciosa con giro sobre su propio eje (radio cero) y estabilidad en pisos lisos o con juntas de restaurante.',
+        safety: 'Distribución de 6 puntos de apoyo que evita vuelcos y amortigua vibraciones para no derramar líquidos.',
+        anchorLocal: new THREE.Vector3(0.23, 0.07, 0.06),
+        explodedOffset: new THREE.Vector3(0, -0.22, 0),
+        focusTarget: new THREE.Vector3(0, 0.07, 0.03),
+        focusCamOffset: new THREE.Vector3(0.75, 0.22, 0.65)
+      },
+      {
+        id: 'rearPanel',
+        num: 8,
+        name: 'Panel Trasero de Carga y Diagnóstico',
+        category: 'external',
+        material: 'Placa ABS sellada IP54 con contactos de latón chapado, interruptor principal y puerto de servicio',
+        func: 'Permite el acople automático a la estación de carga, encendido maestro y conexión física cifrada para mantenimiento y auditoría técnica.',
+        safety: 'Aislamiento eléctrico IP54 y puerto de mantenimiento protegido contra accesos no autorizados.',
+        anchorLocal: new THREE.Vector3(0, 0.15, -0.28),
+        explodedOffset: new THREE.Vector3(0, -0.02, -0.34),
+        focusTarget: new THREE.Vector3(0, 0.14, -0.26),
+        focusCamOffset: new THREE.Vector3(-0.45, 0.20, -0.70)
+      },
+      {
+        id: 'cpu',
+        num: 9,
+        name: 'Unidad de Control / Mini-PC (SLAM e IA)',
+        category: 'internal',
+        material: 'Computador embebido industrial ARM/x86 con NPU, disipador de aluminio y ventilación activa',
+        func: 'Ejecuta el algoritmo de navegación autónoma SLAM, coordina la evasión de obstáculos, gestiona los pedidos de cocina y controla la interfaz táctil y de voz.',
+        safety: 'Comunicaciones locales cifradas (TLS/WPA3) y modo seguro de detención ante fallos de software o pérdida de red.',
+        anchorLocal: new THREE.Vector3(0, 0.94, -0.14),
+        explodedOffset: new THREE.Vector3(0.32, 0.08, -0.12),
+        focusTarget: new THREE.Vector3(0, 0.94, -0.13),
+        focusCamOffset: new THREE.Vector3(0.55, 0.18, 0.65)
+      },
+      {
+        id: 'loadCells',
+        num: 10,
+        name: 'Celdas de Carga y Controlador LED/Bandejas',
+        category: 'internal',
+        material: 'Rieles de aluminio estructural + 4 galgas extensiométricas de precisión + bus de control PCB',
+        func: 'Miden el peso exacto en cada una de las 4 bandejas para confirmar automáticamente cuando el cliente retira su pedido y detectar sobrecargas.',
+        safety: 'Evita entregas cruzadas y alerta inmediatamente si se coloca peso superior a 10 kg por bandeja.',
+        anchorLocal: new THREE.Vector3(0, 0.68, -0.08),
+        explodedOffset: new THREE.Vector3(-0.32, 0.0, 0.04),
+        focusTarget: new THREE.Vector3(0, 0.68, -0.08),
+        focusCamOffset: new THREE.Vector3(-0.65, 0.18, 0.68)
+      },
+      {
+        id: 'battery',
+        num: 11,
+        name: 'Batería Recargable LiFePO4 (48V) + BMS',
+        category: 'internal',
+        material: 'Celdas de fosfato de hierro y litio (960 Wh) con carcasa ignífuga UL94 V-0 y placa BMS inteligente',
+        func: 'Suministra energía para 10–12 horas continuas de operación y baja el centro de gravedad en la base para máxima estabilidad.',
+        safety: 'Química LiFePO4 térmicamente estable (sin riesgo de fuga térmica) con protección BMS contra sobrecarga y cortocircuito.',
+        anchorLocal: new THREE.Vector3(0, 0.16, -0.055),
+        explodedOffset: new THREE.Vector3(-0.34, -0.04, -0.08),
+        focusTarget: new THREE.Vector3(0, 0.15, -0.055),
+        focusCamOffset: new THREE.Vector3(-0.62, 0.28, 0.62)
+      },
+      {
+        id: 'motors',
+        num: 12,
+        name: 'Motores Brushless con Freno Electromagnético',
+        category: 'internal',
+        material: 'Motores DC sin escobillas de alto torque, discos de freno fail-safe y amortiguadores de resorte helicoidal',
+        func: 'Impulsan las dos ruedas motrices de forma silenciosa (0.5–1.2 m/s) y absorben irregularidades del piso mediante suspensión independiente.',
+        safety: 'Frenos electromagnéticos tipo fail-safe: se bloquean automáticamente si se presiona el E-Stop o se corta la energía.',
+        anchorLocal: new THREE.Vector3(0.08, 0.10, 0.04),
+        explodedOffset: new THREE.Vector3(0.34, -0.10, 0.06),
+        focusTarget: new THREE.Vector3(0, 0.09, 0.03),
+        focusCamOffset: new THREE.Vector3(0.65, 0.25, 0.65)
+      }
+    ];
+
+    const FUNCTIONS_DATA = [
+      {
+        title: '1. Navegación Autónoma y Evasión de Obstáculos',
+        desc: 'Mapeo SLAM 360° en tiempo real para desplazarse desde cocina hasta cada mesa evitando personas, sillas y colisiones.',
+        parts: [5, 6, 9, 12]
+      },
+      {
+        title: '2. Transporte Seguro y Verificación de Pedidos',
+        desc: 'Traslado simultáneo de hasta 4 pedidos con señalización LED por color y validación automática de retiro por sensores de peso.',
+        parts: [3, 4, 7, 10]
+      },
+      {
+        title: '3. Interacción Clara con Clientes y Personal',
+        desc: 'Asignación rápida de rutas desde cocina e indicaciones visuales/auditivas de mesa y bandeja sin recopilar datos personales.',
+        parts: [1, 4, 9]
+      },
+      {
+        title: '4. Seguridad Física, Eléctrica y Contingencia',
+        desc: 'Detención de emergencia inmediata, frenado fail-safe, batería ignífuga LiFePO4 y retorno autónomo a la estación de carga.',
+        parts: [2, 6, 8, 11, 12]
+      }
+    ];
+
+    // =========================================================================
+    // 2. THREE.JS SCENE, CAMERA, RENDERER, ORBIT CONTROLS & STUDIO LIGHTING
+    // =========================================================================
+    const canvasMount = document.getElementById('canvas-mount');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xeef2f6);
+    scene.fog = new THREE.Fog(0xeef2f6, 7.5, 17);
+
+    const camera = new THREE.PerspectiveCamera(
+      42,
+      (canvasMount.clientWidth || window.innerWidth) / (canvasMount.clientHeight || window.innerHeight),
+      0.05,
+      50
+    );
+    camera.position.set(1.48, 1.18, 1.88);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(canvasMount.clientWidth || window.innerWidth, canvasMount.clientHeight || window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    canvasMount.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 0.72;
+    controls.maxDistance = 5.5;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.target.set(0, 0.64, 0);
+    controls.update();
+
+    // Studio Lighting Setup
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.05);
+    hemiLight.position.set(0, 6, 0);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
+    keyLight.position.set(2.8, 4.6, 3.2);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 14;
+    keyLight.shadow.camera.left = -4.5;
+    keyLight.shadow.camera.right = 4.5;
+    keyLight.shadow.camera.top = 4.5;
+    keyLight.shadow.camera.bottom = -4.5;
+    keyLight.shadow.bias = -0.0004;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+    fillLight.position.set(-3.2, 2.2, 1.8);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.45);
+    rimLight.position.set(0, 2.5, -3.5);
+    scene.add(rimLight);
+
+    // Subtle Studio Floor Shadow Catcher & Architectural Grid
+    const floorGeo = new THREE.PlaneGeometry(24, 24);
+    const floorMat = new THREE.ShadowMaterial({ opacity: 0.14 });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = 0;
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    const gridHelper = new THREE.GridHelper(12, 36, 0xcbd5e1, 0xdbe4ee);
+    gridHelper.position.y = 0.001;
+    scene.add(gridHelper);
+
+    // =========================================================================
+    // 3. PROCEDURAL TEXTURES (DYNAMIC HIGH-RES SCREEN UI & BATTERY LABEL)
+    // =========================================================================
+    const screenCanvas = document.createElement('canvas');
+    screenCanvas.width = 1024;
+    screenCanvas.height = 640;
+    const screenCtx = screenCanvas.getContext('2d');
+    const screenTexture = new THREE.CanvasTexture(screenCanvas);
+    screenTexture.colorSpace = THREE.SRGBColorSpace;
+    screenTexture.anisotropy = 8;
+
+    function updateScreenCanvas(mode = 'default', data = null) {
+      const ctx = screenCtx;
+      const W = 1024, H = 640;
+      ctx.textAlign = 'left';
+
+      if (mode === 'default') {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, W, 86);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 32px Inter, sans-serif';
+        ctx.fillText('SERVIBOT M-1', 40, 56);
+
+        ctx.fillStyle = '#10b981';
+        ctx.font = '600 28px JetBrains Mono, monospace';
+        ctx.fillText('BAT 94%', 845, 55);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.roundRect(40, 120, 944, 206, 24);
+        ctx.fill();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '600 24px Inter, sans-serif';
+        ctx.fillText('ESTADO DE ENTREGA', 76, 174);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 54px Inter, sans-serif';
+        ctx.fillText('Mesa 04 • Entrega Lista', 76, 246);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '400 26px Inter, sans-serif';
+        ctx.fillText('Retire su pedido de la Bandeja 2 (luz azul)', 76, 294);
+
+        const trayLabels = ['B1 • Libre', 'B2 • ACTIVA', 'B3 • Mesa 07', 'B4 • Libre'];
+        for (let i = 0; i < 4; i++) {
+          const x = 40 + i * 242;
+          const active = i === 1;
+          ctx.fillStyle = active ? '#0284c7' : '#1e293b';
+          ctx.beginPath();
+          ctx.roundRect(x, 358, 220, 96, 18);
+          ctx.fill();
+          ctx.fillStyle = active ? '#ffffff' : '#94a3b8';
+          ctx.font = active ? '700 24px Inter, sans-serif' : '500 22px Inter, sans-serif';
+          ctx.fillText(trayLabels[i], x + 26, 415);
+        }
+
+        ctx.fillStyle = '#2563eb';
+        ctx.beginPath();
+        ctx.roundRect(40, 492, 944, 102, 22);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 34px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Confirmar Retiro', W / 2, 556);
+      } else if (mode === 'approaching' && data) {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, W, 92);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 30px Inter, sans-serif';
+        ctx.fillText('SERVIBOT M-1 • NAVEGACIÓN SLAM', 40, 58);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 44px Inter, sans-serif';
+        ctx.fillText('EN CAMINO A TU MESA', W / 2, 235);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 116px Inter, sans-serif';
+        ctx.fillText(`MESA #${data.table}`, W / 2, 375);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 34px Inter, sans-serif';
+        ctx.fillText(data.name, W / 2, 465);
+
+        ctx.fillStyle = '#10b981';
+        ctx.font = '600 28px JetBrains Mono, monospace';
+        ctx.fillText('● Evasión de obstáculos activa', W / 2, 560);
+      } else if (mode === 'waiting' && data) {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, W, H);
+
+        // Top bar with Table Number
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, W, 118);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 26px Inter, sans-serif';
+        ctx.fillText('ENTREGA LISTA', 42, 50);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 60px Inter, sans-serif';
+        ctx.fillText(`MESA #${data.table}`, 42, 102);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#10b981';
+        ctx.font = '700 28px JetBrains Mono, monospace';
+        ctx.fillText('SERVIBOT M-1', W - 42, 70);
+
+        // Order Name & Detail
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 56px Inter, sans-serif';
+        ctx.fillText(data.name, W / 2, 224);
+
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '500 32px Inter, sans-serif';
+        ctx.fillText(data.detail, W / 2, 278);
+
+        // Bright Solid Color Pill for Tray & Color
+        ctx.fillStyle = data.hex;
+        ctx.beginPath();
+        ctx.roundRect(72, 326, W - 144, 152, 28);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 58px Inter, sans-serif';
+        ctx.fillText(`BANDEJA ${data.trayNum} • ${data.colorName}`, W / 2, 422);
+
+        // Bottom Instruction
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 34px Inter, sans-serif';
+        ctx.fillText('👇 Toca tu bandeja para retirar', W / 2, 574);
+      } else if (mode === 'wrong' && data) {
+        ctx.fillStyle = '#7f1d1d';
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(0, 0, W, 145);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 56px Inter, sans-serif';
+        ctx.fillText('⚠ ¡ESA NO ES TU COMIDA!', W / 2, 95);
+
+        ctx.fillStyle = '#fecaca';
+        ctx.font = '600 38px Inter, sans-serif';
+        ctx.fillText('Pertenece a otra mesa', W / 2, 238);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 36px Inter, sans-serif';
+        ctx.fillText(`Tu pedido (Mesa #${data.table}) está en:`, W / 2, 336);
+
+        ctx.fillStyle = data.hex;
+        ctx.beginPath();
+        ctx.roundRect(96, 378, W - 192, 136, 26);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 52px Inter, sans-serif';
+        ctx.fillText(`BANDEJA ${data.trayNum} (${data.colorName})`, W / 2, 464);
+
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '600 28px Inter, sans-serif';
+        ctx.fillText('Por favor, intenta nuevamente', W / 2, 580);
+      } else if (mode === 'success' && data) {
+        ctx.fillStyle = '#064e3b';
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(0, 0, W, 140);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 58px Inter, sans-serif';
+        ctx.fillText('✓ ¡PEDIDO RETIRADO!', W / 2, 92);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 52px Inter, sans-serif';
+        ctx.fillText(`¡Buen provecho, Mesa #${data.table}!`, W / 2, 286);
+
+        ctx.fillStyle = '#a7f3d0';
+        ctx.font = '600 34px Inter, sans-serif';
+        ctx.fillText(data.name, W / 2, 362);
+
+        ctx.fillStyle = '#047857';
+        ctx.beginPath();
+        ctx.roundRect(212, 444, W - 424, 96, 22);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 34px JetBrains Mono, monospace';
+        ctx.fillText('Sensor de peso: OK', W / 2, 504);
+      } else if (mode === 'leaving') {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, W, H);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 54px Inter, sans-serif';
+        ctx.fillText('REGRESANDO A COCINA', W / 2, 270);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 34px Inter, sans-serif';
+        ctx.fillText('Ruta autónoma SLAM activa', W / 2, 355);
+        ctx.fillStyle = '#10b981';
+        ctx.font = '600 28px JetBrains Mono, monospace';
+        ctx.fillText('SERVIBOT M-1 • DISPONIBLE', W / 2, 470);
+      }
+
+      screenTexture.needsUpdate = true;
+    }
+
+    updateScreenCanvas('default');
+
+    function createBatteryTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 512, 54);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, 54, 512, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 24px JetBrains Mono, monospace';
+      ctx.fillText('LiFePO4 48V / 20Ah • BMS', 24, 36);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '600 18px Inter, sans-serif';
+      ctx.fillText('SERVIBOT M-1 POWER PACK', 24, 108);
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = '600 16px JetBrains Mono, monospace';
+      ctx.fillText('960 Wh  |  IGNIFUGA UL94 V-0', 24, 146);
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(12, 12, 488, 232);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // =========================================================================
+    // 4. SHARED BASE MATERIALS (CLONED PER MESH ON REGISTRATION)
+    // =========================================================================
+    const materials = {
+      shellWhite: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.06 }),
+      shellTrim: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.12 }),
+      anthracite: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.15 }),
+      silicone: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.02 }),
+      graphite: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.25 }),
+      aluminum: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.82 }),
+      darkSteel: new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.78 }),
+      rubber: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9, metalness: 0.05 }),
+      copper: new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.25, metalness: 0.88 }),
+      brass: new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.25, metalness: 0.88 }),
+      ledCyan: new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0ea5e9, emissiveIntensity: 0.8, roughness: 0.2 }),
+      ledGreen: new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 1.0 }),
+      ledBlue: new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 1.0 }),
+      estopRed: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.3, metalness: 0.1 }),
+      estopYellow: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4, metalness: 0.05 }),
+      visorGlass: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.6, transparent: true, opacity: 0.88 }),
+      pcbTeal: new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.45, metalness: 0.2 }),
+      pcbGreen: new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.45, metalness: 0.2 }),
+      cableRed: new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.5, metalness: 0.05 }),
+      cableBlack: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6, metalness: 0.05 }),
+      screenUI: new THREE.MeshStandardMaterial({ map: screenTexture, roughness: 0.15, metalness: 0.05 }),
+      batteryLabel: new THREE.MeshStandardMaterial({ map: createBatteryTexture(), roughness: 0.35, metalness: 0.2 })
+    };
+
+    const xrayEdgeMaterial = new THREE.LineBasicMaterial({
+      color: 0x0284c7,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false
+    });
+
+    function roundedRectShape(w, h, r) {
+      const s = new THREE.Shape();
+      const x = -w / 2, y = -h / 2;
+      s.moveTo(x + r, y);
+      s.lineTo(x + w - r, y);
+      s.quadraticCurveTo(x + w, y, x + w, y + r);
+      s.lineTo(x + w, y + h - r);
+      s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      s.lineTo(x + r, y + h);
+      s.quadraticCurveTo(x, y + h, x, y + h - r);
+      s.lineTo(x, y + r);
+      s.quadraticCurveTo(x, y, x + r, y);
+      return s;
+    }
+
+    // =========================================================================
+    // 5. BUILD MODULAR 3D ROBOT ("SERVIBOT M-1")
+    // =========================================================================
+    const robotRoot = new THREE.Group();
+    scene.add(robotRoot);
+
+    const partGroups = {};
+    const externalShellMeshes = [];
+    const xrayEdgeOverlays = [];
+    let lidarTurret = null;
+    let coolingFan = null;
+    const trayGroups = [];      // index 0 = Bandeja 1 (top) ... index 3 = Bandeja 4 (bottom)
+    const trayLedMeshes = [];   // array of LED mesh arrays per tray
+    const driveWheels = [];     // 2 main motorized wheels for rotation animation
+
+    function createPartGroup(id) {
+      const g = new THREE.Group();
+      g.userData.partId = id;
+      partGroups[id] = g;
+      robotRoot.add(g);
+      return g;
+    }
+
+    /**
+     * Clones material per mesh so X-Ray and selection highlights never leak,
+     * explicitly tags external shell meshes, and attaches a hidden CAD EdgesGeometry overlay.
+     */
+    function registerPartMeshes(group, partId, isExternalShell = false) {
+      const meshesToProcess = [];
+      group.traverse((child) => {
+        if (child.isMesh) meshesToProcess.push(child);
+      });
+
+      meshesToProcess.forEach((mesh) => {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.partId = partId;
+        mesh.userData.isExternalShell = isExternalShell;
+
+        // Distinct cloned material instance per mesh
+        mesh.material = mesh.material.clone();
+        mesh.userData.origColor = mesh.material.color ? mesh.material.color.clone() : new THREE.Color(0xffffff);
+        mesh.userData.origOpacity = mesh.material.opacity;
+        mesh.userData.origTransparent = mesh.material.transparent;
+        mesh.userData.origDepthWrite = mesh.material.depthWrite;
+        mesh.userData.origEmissive = mesh.material.emissive ? mesh.material.emissive.clone() : new THREE.Color(0x000000);
+        mesh.userData.origEmissiveIntensity = mesh.material.emissiveIntensity || 0;
+
+        if (isExternalShell) {
+          externalShellMeshes.push(mesh);
+          // Add crisp CAD wireframe/edges overlay for X-Ray silhouette legibility
+          const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 28);
+          const edgeLines = new THREE.LineSegments(edgesGeo, xrayEdgeMaterial);
+          edgeLines.visible = false;
+          edgeLines.raycast = () => {}; // Never block mouse raycasting
+          mesh.add(edgeLines);
+          xrayEdgeOverlays.push(edgeLines);
+        }
+      });
+    }
+
+    // --- PART 1 (EXT): PANTALLA TÁCTIL INTERACTIVA 10.1" ---
+    {
+      const g = createPartGroup('screen');
+      const bezelGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.29, 0.18, 0.018), {
+        depth: 0.016, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 4
+      });
+      bezelGeo.center();
+      const bezel = new THREE.Mesh(bezelGeo, materials.anthracite);
+
+      const displayGeo = new THREE.PlaneGeometry(0.26, 0.155);
+      const display = new THREE.Mesh(displayGeo, materials.screenUI);
+      display.position.z = 0.0125;
+
+      // Rear mounting bracket connecting the tilted bezel cleanly to the head cowl
+      const mountBracket = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.075, 0.045), materials.anthracite);
+      mountBracket.position.set(0, 0, -0.028);
+
+      const screenAssembly = new THREE.Group();
+      screenAssembly.add(bezel, display, mountBracket);
+      // Strictly in front of head cowl front face (z = -0.010) with ergonomic upward tilt & clear gap above top tray
+      screenAssembly.position.set(0, 1.195, 0.035);
+      screenAssembly.rotation.x = -0.22;
+      g.add(screenAssembly);
+      registerPartMeshes(g, 'screen', true);
+    }
+
+    // --- PART 2 (EXT): BOTÓN DE PARO DE EMERGENCIA (E-STOP) ---
+    {
+      const g = createPartGroup('estop');
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.016, 24), materials.estopYellow);
+      collar.position.set(0, 1.288, -0.14);
+
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.016, 16), materials.anthracite);
+      stem.position.set(0, 1.298, -0.14);
+
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.020, 0.016, 24), materials.estopRed);
+      cap.position.set(0, 1.310, -0.14);
+
+      g.add(collar, stem, cap);
+      registerPartMeshes(g, 'estop', false);
+    }
+
+    // --- PART 3 (EXT): CARCASA ESTRUCTURAL Y COLUMNA PORTANTE ---
+    {
+      const g = createPartGroup('shell');
+
+      // Main rear vertical spine shell
+      const spineShape = roundedRectShape(0.42, 0.18, 0.055);
+      const spineGeo = new THREE.ExtrudeGeometry(spineShape, {
+        depth: 0.96, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.012, bevelSegments: 4
+      });
+      spineGeo.rotateX(Math.PI / 2);
+      const spineMesh = new THREE.Mesh(spineGeo, materials.shellWhite);
+      spineMesh.position.set(0, 1.22, -0.14);
+      g.add(spineMesh);
+
+      // Smooth curved upper head cowl (front face at z = -0.010, top at y = 1.280)
+      const headShape = roundedRectShape(0.40, 0.18, 0.055);
+      const headGeo = new THREE.ExtrudeGeometry(headShape, {
+        depth: 0.14, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 5
+      });
+      headGeo.rotateX(Math.PI / 2);
+      const headMesh = new THREE.Mesh(headGeo, materials.shellWhite);
+      headMesh.position.set(0, 1.265, -0.115);
+      g.add(headMesh);
+
+      // Side armor / sculpted trim panels
+      for (const side of [-1, 1]) {
+        const ribGeo = new THREE.BoxGeometry(0.018, 0.94, 0.06);
+        const rib = new THREE.Mesh(ribGeo, materials.shellTrim);
+        rib.position.set(side * 0.215, 0.74, -0.06);
+        g.add(rib);
+      }
+
+      // Lower front protective shroud above base
+      const shroudGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.42, 0.08, 0.03), {
+        depth: 0.12, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 3
+      });
+      shroudGeo.rotateX(Math.PI / 2);
+      const shroud = new THREE.Mesh(shroudGeo, materials.shellWhite);
+      shroud.position.set(0, 0.30, -0.03);
+      g.add(shroud);
+
+      registerPartMeshes(g, 'shell', true);
+    }
+
+    // --- PART 4 (EXT): BANDEJAS PORTAPLATOS CON TIRAS LED Y SUPERFICIE ANTIDESLIZANTE (4 NIVELES) ---
+    {
+      const g = createPartGroup('trays');
+      // Index 0 = Bandeja 1 (Superior, 1.04) ... Index 3 = Bandeja 4 (Inferior, 0.38)
+      const trayHeights = [1.04, 0.82, 0.60, 0.38];
+
+      trayHeights.forEach((y, idx) => {
+        const trayGroup = new THREE.Group();
+        trayGroup.position.set(0, y, 0.09);
+        trayGroup.userData.baseX = 0;
+        trayGroup.userData.trayIndex = idx;
+
+        const rimGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.42, 0.34, 0.035), {
+          depth: 0.022, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 3
+        });
+        rimGeo.rotateX(Math.PI / 2);
+        const rim = new THREE.Mesh(rimGeo, materials.anthracite);
+        trayGroup.add(rim);
+
+        const matGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.38, 0.30, 0.025), {
+          depth: 0.004, bevelEnabled: false
+        });
+        matGeo.rotateX(Math.PI / 2);
+        const mat = new THREE.Mesh(matGeo, materials.silicone);
+        mat.position.y = 0.005;
+        trayGroup.add(mat);
+
+        const ledsForThisTray = [];
+        for (const side of [-1, 1]) {
+          const led = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.010, 0.26), materials.ledCyan);
+          led.position.set(side * 0.212, -0.011, 0);
+          trayGroup.add(led);
+          ledsForThisTray.push(led);
+        }
+        // Front LED bar for clear visibility from customer's view
+        const frontLed = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.010, 0.007), materials.ledCyan);
+        frontLed.position.set(0, -0.011, 0.172);
+        trayGroup.add(frontLed);
+        ledsForThisTray.push(frontLed);
+
+        trayGroup.traverse((c) => {
+          if (c.isMesh) c.userData.trayIndex = idx;
+        });
+
+        trayGroups.push(trayGroup);
+        trayLedMeshes.push(ledsForThisTray);
+        g.add(trayGroup);
+      });
+
+      registerPartMeshes(g, 'trays', true);
+    }
+
+    // --- PART 5 (EXT): SENSORES DE PROFUNDIDAD RGB-D Y ULTRASÓNICOS FRONTALES ---
+    {
+      const g = createPartGroup('depthSensors');
+
+      const camPositions = [
+        [0, 1.08, -0.025],
+        [0, 0.27, 0.22]
+      ];
+      camPositions.forEach(([cx, cy, cz]) => {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.022), materials.anthracite);
+        bar.position.set(cx, cy, cz);
+        g.add(bar);
+        for (const ox of [-0.032, 0.032]) {
+          const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.008, 16), materials.visorGlass);
+          lens.rotation.x = Math.PI / 2;
+          lens.position.set(cx + ox, cy, cz + 0.011);
+          g.add(lens);
+        }
+      });
+
+      const ultraCoords = [
+        [-0.17, 0.14, 0.255, 0],
+        [0.17, 0.14, 0.255, 0],
+        [-0.255, 0.14, 0.06, Math.PI / 2],
+        [0.255, 0.14, 0.06, Math.PI / 2]
+      ];
+      ultraCoords.forEach(([ux, uy, uz, ry]) => {
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.006, 16), materials.aluminum);
+        disc.rotation.x = Math.PI / 2;
+        disc.rotation.z = ry;
+        disc.position.set(ux, uy, uz);
+        g.add(disc);
+      });
+
+      registerPartMeshes(g, 'depthSensors', false);
+    }
+
+    // --- PART 6 (EXT): ESCÁNER LiDAR 360° Y PARACHOQUES SENSIBLE AL CONTACTO ---
+    {
+      const g = createPartGroup('lidarBumper');
+
+      // Lower graphite outer base cover
+      const baseShape = roundedRectShape(0.50, 0.52, 0.14);
+      const baseGeo = new THREE.ExtrudeGeometry(baseShape, {
+        depth: 0.16, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.01, bevelSegments: 4
+      });
+      baseGeo.rotateX(Math.PI / 2);
+      const baseMesh = new THREE.Mesh(baseGeo, materials.graphite);
+      baseMesh.position.set(0, 0.23, 0);
+      g.add(baseMesh);
+
+      // Brushed aluminum upper trim ring
+      const trimGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.49, 0.51, 0.135), {
+        depth: 0.012, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 3
+      });
+      trimGeo.rotateX(Math.PI / 2);
+      const trimMesh = new THREE.Mesh(trimGeo, materials.aluminum);
+      trimMesh.position.set(0, 0.245, 0);
+      g.add(trimMesh);
+
+      // Continuous 360° TPE rubberized safety bumper
+      const bumperGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.52, 0.54, 0.15), {
+        depth: 0.042, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.006, bevelSegments: 4
+      });
+      bumperGeo.rotateX(Math.PI / 2);
+      const bumperMesh = new THREE.Mesh(bumperGeo, materials.rubber);
+      bumperMesh.position.set(0, 0.105, 0);
+      g.add(bumperMesh);
+
+      // Recessed dark optical visor band
+      const visorGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.47, 0.49, 0.13), {
+        depth: 0.048, bevelEnabled: false
+      });
+      visorGeo.rotateX(Math.PI / 2);
+      const visor = new THREE.Mesh(visorGeo, materials.visorGlass);
+      visor.position.set(0, 0.205, 0.025);
+      g.add(visor);
+
+      // Rotating 360° LiDAR turret inside front recess
+      lidarTurret = new THREE.Group();
+      lidarTurret.position.set(0, 0.18, 0.18);
+      const turretBody = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.038, 24), materials.anthracite);
+      const turretLens = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.012, 16), materials.ledCyan);
+      turretLens.rotation.x = Math.PI / 2;
+      turretLens.position.set(0, 0, 0.034);
+      lidarTurret.add(turretBody, turretLens);
+      g.add(lidarTurret);
+
+      registerPartMeshes(g, 'lidarBumper', true);
+    }
+
+    // --- PART 7 (EXT): SISTEMA DE RODAMIENTO (2 MOTRICES + 4 LOCAS ESTABILIZADORAS) ---
+    {
+      const g = createPartGroup('wheels');
+
+      for (const side of [-1, 1]) {
+        const wheelAssembly = new THREE.Group();
+        wheelAssembly.position.set(side * 0.21, 0.068, 0.03);
+
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.038, 28), materials.rubber);
+        wheel.rotation.z = Math.PI / 2;
+        wheelAssembly.add(wheel);
+
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.041, 20), materials.aluminum);
+        hub.rotation.z = Math.PI / 2;
+        wheelAssembly.add(hub);
+
+        driveWheels.push(wheelAssembly);
+        g.add(wheelAssembly);
+      }
+
+      const casters = [
+        [-0.15, 0.032, 0.19],
+        [0.15, 0.032, 0.19],
+        [-0.15, 0.032, -0.18],
+        [0.15, 0.032, -0.18]
+      ];
+      casters.forEach(([x, y, z]) => {
+        const cw = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.022, 18), materials.rubber);
+        cw.rotation.z = Math.PI / 2;
+        cw.position.set(x, y, z);
+        g.add(cw);
+        const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.032, 0.03), materials.darkSteel);
+        bracket.position.set(x, y + 0.028, z);
+        g.add(bracket);
+      });
+
+      registerPartMeshes(g, 'wheels', false);
+    }
+
+    // --- PART 8 (EXT): PANEL TRASERO DE CARGA, ENCENDIDO Y PUERTOS DE DIAGNÓSTICO ---
+    {
+      const g = createPartGroup('rearPanel');
+
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.075, 0.016), materials.anthracite);
+      panel.position.set(0, 0.14, -0.262);
+      g.add(panel);
+
+      for (const ox of [-0.048, 0.048]) {
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.028, 0.008), materials.brass);
+        plate.position.set(ox, 0.14, -0.271);
+        g.add(plate);
+      }
+
+      const pwrSwitch = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.024, 0.008), materials.estopRed);
+      pwrSwitch.position.set(-0.088, 0.14, -0.270);
+      g.add(pwrSwitch);
+
+      const diagPort = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.018, 0.008), materials.aluminum);
+      diagPort.position.set(0.088, 0.14, -0.270);
+      g.add(diagPort);
+
+      registerPartMeshes(g, 'rearPanel', false);
+    }
+
+    // --- PART 9 (INTERNAL — ALWAYS OPAQUE): UNIDAD DE CONTROL / MINI-PC (SLAM E IA) ---
+    {
+      const g = createPartGroup('cpu');
+
+      // Dark teal PCB motherboard
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.17, 0.014), materials.pcbTeal);
+      pcb.position.set(0, 0.94, -0.125);
+      g.add(pcb);
+
+      // Main NPU/CPU metallic enclosure
+      const cpuBlock = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, 0.026), materials.darkSteel);
+      cpuBlock.position.set(-0.035, 0.94, -0.142);
+      g.add(cpuBlock);
+
+      // Silver finned aluminum heatsink
+      for (let i = -3; i <= 3; i++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.006, 0.018), materials.aluminum);
+        fin.position.set(-0.035, 0.94 + i * 0.013, -0.162);
+        g.add(fin);
+      }
+
+      // Cooling fan housing + spinning rotor
+      const fanHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.018, 20), materials.anthracite);
+      fanHousing.rotation.x = Math.PI / 2;
+      fanHousing.position.set(0.06, 0.94, -0.142);
+      g.add(fanHousing);
+
+      coolingFan = new THREE.Group();
+      coolingFan.position.set(0.06, 0.94, -0.152);
+      for (let b = 0; b < 4; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.010, 0.004), materials.aluminum);
+        blade.rotation.z = (b * Math.PI) / 4;
+        coolingFan.add(blade);
+      }
+      g.add(coolingFan);
+
+      // Glowing blue & green status LEDs
+      const led1 = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 12), materials.ledGreen);
+      led1.position.set(0.08, 1.00, -0.115);
+      const led2 = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 12), materials.ledBlue);
+      led2.position.set(0.055, 1.00, -0.115);
+      g.add(led1, led2);
+
+      // Ribbon / data cables descending to tray controller
+      const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.16, 0.005), materials.cableBlack);
+      ribbon.position.set(-0.06, 0.80, -0.122);
+      const dataWire = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.18, 8), materials.ledCyan);
+      dataWire.position.set(0.04, 0.80, -0.122);
+      g.add(ribbon, dataWire);
+
+      registerPartMeshes(g, 'cpu', false);
+    }
+
+    // --- PART 10 (INTERNAL — ALWAYS OPAQUE): CELDAS DE CARGA Y CONTROLADOR LED/BANDEJAS ---
+    {
+      const g = createPartGroup('loadCells');
+
+      // Dual vertical aluminum spine rails
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.78, 0.028), materials.aluminum);
+        rail.position.set(side * 0.125, 0.67, -0.095);
+        g.add(rail);
+      }
+
+      // Vertical central wiring bus
+      const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.74, 12), materials.copper);
+      bus.position.set(0, 0.67, -0.095);
+      g.add(bus);
+
+      // 4 Load-cell bars + orange/copper strain-gauge blocks behind each tray
+      const trayHeights = [0.36, 0.58, 0.80, 1.02];
+      trayHeights.forEach((y) => {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.024, 0.036), materials.aluminum);
+        bar.position.set(0, y, -0.085);
+        g.add(bar);
+
+        const strainBlock = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.034, 0.048), materials.copper);
+        strainBlock.position.set(0, y, -0.065);
+        g.add(strainBlock);
+
+        // LED controller mini-PCB per level
+        const ctrlChip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.022, 0.012), materials.pcbGreen);
+        ctrlChip.position.set(0.085, y, -0.065);
+        g.add(ctrlChip);
+      });
+
+      registerPartMeshes(g, 'loadCells', false);
+    }
+
+    // --- PART 11 (INTERNAL — ALWAYS OPAQUE): BATERÍA RECARGABLE LiFePO4 (48V) + BMS ---
+    {
+      const g = createPartGroup('battery');
+
+      // Large industrial blue/metallic 48V LiFePO4 battery pack
+      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.115, 0.20), materials.batteryLabel);
+      pack.position.set(0, 0.145, -0.055);
+      g.add(pack);
+
+      // Top BMS circuit board
+      const bms = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.014, 0.12), materials.pcbGreen);
+      bms.position.set(0, 0.21, -0.055);
+      g.add(bms);
+
+      // Red (+) and Black (-) power terminals & cables
+      const posTerm = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.018, 12), materials.cableRed);
+      posTerm.position.set(0.09, 0.212, 0.01);
+      const negTerm = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.018, 12), materials.cableBlack);
+      negTerm.position.set(-0.09, 0.212, 0.01);
+      g.add(posTerm, negTerm);
+
+      const posCable = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.11, 8), materials.cableRed);
+      posCable.rotation.x = Math.PI / 2;
+      posCable.position.set(0.09, 0.195, 0.055);
+      const negCable = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.11, 8), materials.cableBlack);
+      negCable.rotation.x = Math.PI / 2;
+      negCable.position.set(-0.09, 0.195, 0.055);
+      g.add(posCable, negCable);
+
+      registerPartMeshes(g, 'battery', false);
+    }
+
+    // --- PART 12 (INTERNAL — ALWAYS OPAQUE): MOTORES BRUSHLESS CON FRENO ELECTROMAGNÉTICO Y SUSPENSIÓN ---
+    {
+      const g = createPartGroup('motors');
+
+      // Central steel axle shaft
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.38, 16), materials.darkSteel);
+      axle.rotation.z = Math.PI / 2;
+      axle.position.set(0, 0.075, 0.03);
+      g.add(axle);
+
+      for (const side of [-1, 1]) {
+        // Cylindrical steel/copper brushless motor
+        const motorBody = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.088, 22), materials.aluminum);
+        motorBody.rotation.z = Math.PI / 2;
+        motorBody.position.set(side * 0.085, 0.075, 0.03);
+        g.add(motorBody);
+
+        // Copper stator band
+        const stator = new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.040, 0.026, 22), materials.copper);
+        stator.rotation.z = Math.PI / 2;
+        stator.position.set(side * 0.085, 0.075, 0.03);
+        g.add(stator);
+
+        // Metallic electromagnetic brake disc
+        const brakeDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.014, 24), materials.darkSteel);
+        brakeDisc.rotation.z = Math.PI / 2;
+        brakeDisc.position.set(side * 0.145, 0.075, 0.03);
+        g.add(brakeDisc);
+
+        // Dual coil-spring shock absorber
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.105, 12), materials.darkSteel);
+        strut.position.set(side * 0.165, 0.125, 0.03);
+        g.add(strut);
+
+        for (let r = 0; r < 5; r++) {
+          const coil = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0035, 8, 16), materials.copper);
+          coil.rotation.x = Math.PI / 2;
+          coil.position.set(side * 0.165, 0.095 + r * 0.015, 0.03);
+          g.add(coil);
+        }
+      }
+
+      registerPartMeshes(g, 'motors', false);
+    }
+
+    // =========================================================================
+    // 6. 3D CAD DIMENSIONS OVERLAY (COTAS: 128 × 52 × 54 CM)
+    // =========================================================================
+    const dimsGroup = new THREE.Group();
+    dimsGroup.visible = false;
+    scene.add(dimsGroup);
+
+    const dimsLayer = document.getElementById('dims-layer');
+    const dimLabelEls = [];
+    const dimLineMat = new THREE.LineBasicMaterial({ color: 0x2563eb });
+
+    function addDimension(start, end, tickAxis, labelText) {
+      const pts = [start, end];
+      const mainLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), dimLineMat);
+      dimsGroup.add(mainLine);
+
+      const tickLen = 0.03;
+      [start, end].forEach((p) => {
+        const tA = p.clone().addScaledVector(tickAxis, -tickLen);
+        const tB = p.clone().addScaledVector(tickAxis, tickLen);
+        dimsGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([tA, tB]), dimLineMat));
+      });
+
+      const el = document.createElement('div');
+      el.className = 'dim-label px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px] font-semibold shadow-sm';
+      el.textContent = labelText;
+      dimsLayer.appendChild(el);
+
+      const mid = start.clone().add(end).multiplyScalar(0.5);
+      dimLabelEls.push({ el, pos: mid });
+    }
+
+    // Alto: 128 cm
+    addDimension(new THREE.Vector3(0.42, 0.0, 0.0), new THREE.Vector3(0.42, 1.28, 0.0), new THREE.Vector3(1, 0, 0), 'Alto: 128 cm');
+    // Ancho: 52 cm
+    addDimension(new THREE.Vector3(-0.26, 0.02, 0.42), new THREE.Vector3(0.26, 0.02, 0.42), new THREE.Vector3(0, 0, 1), 'Ancho: 52 cm');
+    // Profundidad: 54 cm
+    addDimension(new THREE.Vector3(-0.42, 0.02, -0.27), new THREE.Vector3(-0.42, 0.02, 0.27), new THREE.Vector3(1, 0, 0), 'Prof.: 54 cm');
+
+    // =========================================================================
+    // 6B. FAST-FOOD DELIVERY SIMULATION ASSETS & WEB AUDIO SYNTH
+    // =========================================================================
+    const SIM_ORDERS = [
+      { trayIdx: 0, trayNum: 1, table: '03', name: 'Combo Hamburguesa Doble', detail: 'Hamburguesa doble + Papas + Bebida', colorName: 'AZUL', hex: '#0ea5e9', hexNum: 0x0ea5e9 },
+      { trayIdx: 1, trayNum: 2, table: '07', name: 'Combo Pollo Crujiente', detail: 'Pollo crujiente + Complemento + Bebida', colorName: 'VERDE', hex: '#10b981', hexNum: 0x10b981 },
+      { trayIdx: 2, trayNum: 3, table: '12', name: 'Combo Nuggets y Papas', detail: 'Nuggets dorados + Salsa + Papas + Bebida', colorName: 'ÁMBAR', hex: '#f59e0b', hexNum: 0xf59e0b },
+      { trayIdx: 3, trayNum: 4, table: '05', name: 'Combo Sándwich de Pollo', detail: 'Sándwich + Aros de cebolla + Bebida', colorName: 'MORADO', hex: '#a855f7', hexNum: 0xa855f7 }
+    ];
+
+    // Subtle floor stop-zone marker for simulation
+    const simFloorMarker = new THREE.Group();
+    simFloorMarker.visible = false;
+    {
+      const ringGeo = new THREE.RingGeometry(0.36, 0.41, 48);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+      simFloorMarker.add(new THREE.Mesh(ringGeo, ringMat));
+
+      const fillGeo = new THREE.CircleGeometry(0.36, 48);
+      fillGeo.rotateX(-Math.PI / 2);
+      const fillMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.10, side: THREE.DoubleSide });
+      simFloorMarker.add(new THREE.Mesh(fillGeo, fillMat));
+      simFloorMarker.position.set(0, 0.003, 0.25);
+    }
+    scene.add(simFloorMarker);
+
+    // Web Audio API Synthesizer (no external audio files)
+    let audioCtx = null;
+    function playSimSound(type) {
+      try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtx) audioCtx = new AudioCtor();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+
+        const playNote = (freq, start, dur, wave = 'sine', gainVal = 0.12) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = wave;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(gainVal, start);
+          gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(start);
+          osc.stop(start + dur);
+        };
+
+        if (type === 'arrive') {
+          playNote(523.25, now, 0.22, 'sine', 0.12);
+          playNote(659.25, now + 0.16, 0.30, 'sine', 0.12);
+        } else if (type === 'error') {
+          playNote(220, now, 0.16, 'triangle', 0.16);
+          playNote(175, now + 0.17, 0.24, 'triangle', 0.16);
+        } else if (type === 'success') {
+          playNote(523.25, now, 0.14, 'sine', 0.12);
+          playNote(659.25, now + 0.12, 0.14, 'sine', 0.12);
+          playNote(783.99, now + 0.24, 0.32, 'sine', 0.14);
+        }
+      } catch (_) {}
+    }
+
+    // Procedural Fast-Food 3D Models Builder
+    const foodMats = {
+      bun: new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 }),
+      patty: new THREE.MeshStandardMaterial({ color: 0x5c2d16, roughness: 0.85 }),
+      cheese: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 }),
+      lettuce: new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.6 }),
+      redBox: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 }),
+      fries: new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.55 }),
+      cup: new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35 }),
+      cupWhite: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }),
+      straw: new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 }),
+      chicken: new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.75 }),
+      bucket: new THREE.MeshStandardMaterial({ color: 0xfef2f2, roughness: 0.4 }),
+      nuggetBox: new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 }),
+      sauce: new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.3 }),
+      sandwichBox: new THREE.MeshStandardMaterial({ color: 0x7e22ce, roughness: 0.45 })
+    };
+
+    function createSodaCup(x, z, cupMat = foodMats.cup) {
+      const grp = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.024, 0.095, 18), cupMat);
+      body.position.y = 0.048;
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.010, 18), foodMats.cupWhite);
+      lid.position.y = 0.098;
+      const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.055, 8), foodMats.straw);
+      straw.position.set(0.006, 0.122, 0);
+      straw.rotation.z = -0.18;
+      grp.add(body, lid, straw);
+      grp.position.set(x, 0.008, z);
+      return grp;
+    }
+
+    function createFriesBox(x, z) {
+      const grp = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.062, 0.036), foodMats.redBox);
+      box.position.y = 0.031;
+      grp.add(box);
+      for (let i = -2; i <= 2; i++) {
+        const fry = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.045, 0.008), foodMats.fries);
+        fry.position.set(i * 0.010, 0.062 + (i % 2) * 0.006, (i % 2) * 0.004);
+        fry.rotation.z = i * 0.06;
+        grp.add(fry);
+      }
+      grp.position.set(x, 0.008, z);
+      return grp;
+    }
+
+    let simFoodGroups = [null, null, null, null];
+
+    function buildFastFoodForTray(trayIdx) {
+      const food = new THREE.Group();
+      food.userData.isFood = true;
+      food.userData.trayIndex = trayIdx;
+
+      if (trayIdx === 0) {
+        // Bandeja 1: Combo Hamburguesa Doble
+        const burger = new THREE.Group();
+        const bBun = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.050, 0.016, 20), foodMats.bun);
+        bBun.position.y = 0.008;
+        const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.012, 20), foodMats.patty);
+        p1.position.y = 0.022;
+        const ch = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.005, 0.082), foodMats.cheese);
+        ch.position.y = 0.031;
+        const letc = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.006, 16), foodMats.lettuce);
+        letc.position.y = 0.037;
+        const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.053, 0.053, 0.012, 20), foodMats.patty);
+        p2.position.y = 0.046;
+        const tBun = new THREE.Mesh(new THREE.SphereGeometry(0.052, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), foodMats.bun);
+        tBun.scale.y = 0.52;
+        tBun.position.y = 0.052;
+        burger.add(bBun, p1, ch, letc, p2, tBun);
+        burger.position.set(-0.075, 0.008, 0.02);
+
+        const topCup = createSodaCup(0.132, 0.04, foodMats.cup);
+        topCup.scale.set(0.88, 0.80, 0.88);
+        food.add(burger, createFriesBox(0.02, 0.01), topCup);
+      } else if (trayIdx === 1) {
+        // Bandeja 2: Combo Pollo Crujiente
+        const bucket = new THREE.Group();
+        const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.048, 0.082, 20), foodMats.bucket);
+        tub.position.y = 0.041;
+        const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.054, 0.024, 20), foodMats.redBox);
+        stripe.position.y = 0.046;
+        bucket.add(tub, stripe);
+        for (let i = 0; i < 4; i++) {
+          const piece = new THREE.Mesh(new THREE.DodecahedronGeometry(0.024, 0), foodMats.chicken);
+          piece.position.set(Math.cos(i * 1.6) * 0.024, 0.084, Math.sin(i * 1.6) * 0.024);
+          bucket.add(piece);
+        }
+        bucket.position.set(-0.075, 0.008, 0.01);
+
+        const sideCup = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.025, 0.034, 16), foodMats.cupWhite);
+        sideCup.position.set(0.025, 0.025, 0.04);
+        const roll = new THREE.Mesh(new THREE.SphereGeometry(0.028, 16, 12), foodMats.bun);
+        roll.scale.set(1.1, 0.65, 1.0);
+        roll.position.set(0.025, 0.024, -0.04);
+
+        food.add(bucket, sideCup, roll, createSodaCup(0.115, 0.0, foodMats.cup));
+      } else if (trayIdx === 2) {
+        // Bandeja 3: Combo Nuggets y Papas
+        const nBox = new THREE.Group();
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.085), foodMats.nuggetBox);
+        box.position.y = 0.014;
+        nBox.add(box);
+        for (let i = 0; i < 6; i++) {
+          const nug = new THREE.Mesh(new THREE.SphereGeometry(0.015, 10, 8), foodMats.chicken);
+          nug.scale.set(1.2, 0.65, 0.9);
+          nug.position.set(-0.032 + (i % 3) * 0.032, 0.030, -0.018 + Math.floor(i / 3) * 0.036);
+          nBox.add(nug);
+        }
+        nBox.position.set(-0.075, 0.008, 0.01);
+
+        const sauce = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.016, 14), foodMats.sauce);
+        sauce.position.set(0.015, 0.016, 0.055);
+
+        food.add(nBox, sauce, createFriesBox(0.025, -0.025), createSodaCup(0.115, 0.01, foodMats.cup));
+      } else {
+        // Bandeja 4: Combo Sándwich de Pollo
+        const sBox = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.048, 0.10), foodMats.sandwichBox);
+        sBox.position.set(-0.075, 0.032, 0.01);
+
+        const rings = new THREE.Group();
+        const rBox = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.026, 0.042, 16), foodMats.redBox);
+        rBox.position.y = 0.021;
+        rings.add(rBox);
+        for (let r = 0; r < 3; r++) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.006, 8, 16), foodMats.fries);
+          ring.position.set((r - 1) * 0.008, 0.046 + r * 0.008, 0);
+          ring.rotation.x = Math.PI / 3;
+          rings.add(ring);
+        }
+        rings.position.set(0.025, 0.008, -0.01);
+
+        food.add(sBox, rings, createSodaCup(0.115, 0.01, foodMats.cup));
+      }
+
+      food.traverse((c) => {
+        if (c.isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+          c.userData.trayIndex = trayIdx;
+          c.userData.isFood = true;
+        }
+      });
+      return food;
+    }
+
+    // =========================================================================
+    // 7. STATE & INTERACTIVE CONTROLS
+    // =========================================================================
+    let selectedPartId = null;
+    let explodeTarget = 0;
+    let explodeCurrent = 0;
+    let isXray = false;
+    let showLabels = true;
+    let showDims = false;
+
+    // Delivery Simulation State
+    let simActive = false;
+    let simPhase = 'idle'; // 'idle' | 'approaching' | 'waiting' | 'picking' | 'turning' | 'leaving' | 'done'
+    let simRunCount = 0;
+    let currentOrder = SIM_ORDERS[1];
+    let simWrongTrayIdx = -1;
+    let simWrongTimer = null;
+    let simTurnTimer = null;
+    let simPickProgress = 0;
+    let simHoveredTrayIdx = -1;
+
+    // Cámara estática más alejada y a altura natural de cliente para ver las 4 bandejas sin tapar la inferior
+    const SIM_CAM_POS = new THREE.Vector3(0.0, 1.30, 2.72);
+    const SIM_CAM_TARGET = new THREE.Vector3(0.0, 0.58, 0.25);
+
+    let camTween = null;
+    const CAM_PRESETS = {
+      iso:   { pos: new THREE.Vector3(1.48, 1.18, 1.88), target: new THREE.Vector3(0, 0.64, 0) },
+      front: { pos: new THREE.Vector3(0, 0.72, 2.25), target: new THREE.Vector3(0, 0.64, 0) },
+      side:  { pos: new THREE.Vector3(2.25, 0.72, 0), target: new THREE.Vector3(0, 0.64, 0) },
+      back:  { pos: new THREE.Vector3(0, 0.72, -2.25), target: new THREE.Vector3(0, 0.64, 0) },
+      top:   { pos: new THREE.Vector3(0, 2.55, 0.35), target: new THREE.Vector3(0, 0.60, 0) }
+    };
+
+    function tweenCamera(toPos, toTarget, duration = 550) {
+      camTween = {
+        startPos: camera.position.clone(),
+        startTarget: controls.target.clone(),
+        endPos: toPos.clone(),
+        endTarget: toTarget.clone(),
+        startTime: performance.now(),
+        duration
+      };
+    }
+
+    controls.addEventListener('start', () => { camTween = null; });
+
+    // =========================================================================
+    // 8. 2D PINS LAYER & SIDEBAR UI RENDERING
+    // =========================================================================
+    const pinsLayer = document.getElementById('pins-layer');
+    const pinElements = {};
+
+    PARTS_DATA.forEach((p) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pin-marker w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-bold shadow-md border-2 border-white bg-slate-900 text-white';
+      btn.textContent = p.num;
+      btn.title = `${p.num}. ${p.name}`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchTab('parts');
+        if (!sidebarOpen) {
+          sidebarOpen = true;
+          updateSidebarVisibility();
+        }
+        selectPart(p.id, true);
+      });
+      pinsLayer.appendChild(btn);
+      pinElements[p.id] = btn;
+    });
+
+    function createPartListItem(p) {
+      const isSelected = p.id === selectedPartId;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `w-full text-left flex items-center gap-2.5 p-2.5 rounded-xl border transition-all ${
+        isSelected
+          ? 'bg-blue-50/90 border-blue-400 shadow-xs'
+          : 'bg-white border-slate-200/80 hover:border-slate-300 hover:bg-slate-50'
+      }`;
+      const badgeClass = isSelected
+        ? 'bg-blue-600 text-white'
+        : p.category === 'internal'
+          ? 'bg-amber-100 text-amber-800'
+          : 'bg-slate-100 text-slate-700';
+
+      item.innerHTML = `
+        <span class="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-bold ${badgeClass}">${p.num}</span>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-semibold text-slate-900 leading-snug">${p.name}</div>
+        </div>
+      `;
+      item.addEventListener('click', () => selectPart(p.id, true));
+      return item;
+    }
+
+    function renderPartsList() {
+      const listEl = document.getElementById('parts-list');
+      listEl.innerHTML = '';
+
+      const externalParts = PARTS_DATA.filter((p) => p.category === 'external');
+      const internalParts = PARTS_DATA.filter((p) => p.category === 'internal');
+
+      // Group 1: External (1–8)
+      const extSection = document.createElement('div');
+      extSection.className = 'space-y-1.5';
+      extSection.innerHTML = `<div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Componentes Externos (1–8)</div>`;
+      externalParts.forEach((p) => extSection.appendChild(createPartListItem(p)));
+      listEl.appendChild(extSection);
+
+      // Group 2: Internal (9–12)
+      const intSection = document.createElement('div');
+      intSection.className = 'space-y-1.5 pt-1';
+      intSection.innerHTML = `<div class="px-1 text-[10px] font-bold uppercase tracking-wider text-amber-600">Componentes Internos (9–12)</div>`;
+      internalParts.forEach((p) => intSection.appendChild(createPartListItem(p)));
+      listEl.appendChild(intSection);
+    }
+
+    function renderFunctionsList() {
+      const el = document.getElementById('functions-list');
+      el.innerHTML = '';
+      FUNCTIONS_DATA.forEach((fn) => {
+        const card = document.createElement('div');
+        card.className = 'bg-slate-50 border border-slate-200 rounded-xl p-3';
+        const chipsHtml = fn.parts.map((num) => {
+          const part = PARTS_DATA.find((x) => x.num === num);
+          return `<button type="button" data-part-id="${part.id}" class="fn-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-blue-400 hover:text-blue-700 text-[11px] font-medium text-slate-700 transition-colors">
+            <span class="font-mono font-bold text-blue-600">#${part.num}</span>
+            <span class="truncate max-w-[140px]">${part.name.split(' ')[0]} ${part.name.split(' ')[1] || ''}</span>
+          </button>`;
+        }).join('');
+
+        card.innerHTML = `
+          <h4 class="text-xs font-bold text-slate-900">${fn.title}</h4>
+          <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">${fn.desc}</p>
+          <div class="flex flex-wrap gap-1.5 mt-2.5">${chipsHtml}</div>
+        `;
+        el.appendChild(card);
+      });
+
+      el.querySelectorAll('.fn-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          switchTab('parts');
+          selectPart(btn.dataset.partId, true);
+        });
+      });
+    }
+
+    // =========================================================================
+    // 9. SELECTION, HIGHLIGHTING, FULLY FUNCTIONAL X-RAY & EXPLODED VIEW
+    // =========================================================================
+    function applyVisualStates() {
+      // 1) Apply or restore X-Ray mode on all external shell meshes
+      externalShellMeshes.forEach((mesh) => {
+        const mat = mesh.material;
+        if (isXray) {
+          mat.transparent = true;
+          mat.opacity = 0.14;
+          mat.depthWrite = false;
+          if (mat.emissive) {
+            mat.emissive.setHex(0x0ea5e9);
+            mat.emissiveIntensity = 0.22;
+          }
+          mat.needsUpdate = true;
+        } else {
+          mat.transparent = mesh.userData.origTransparent;
+          mat.opacity = mesh.userData.origOpacity;
+          mat.depthWrite = mesh.userData.origDepthWrite;
+          if (mat.color) mat.color.copy(mesh.userData.origColor);
+          if (mat.emissive) {
+            mat.emissive.copy(mesh.userData.origEmissive);
+            mat.emissiveIntensity = mesh.userData.origEmissiveIntensity;
+          }
+          mat.needsUpdate = true;
+        }
+      });
+
+      // Toggle CAD wireframe/edges overlay
+      xrayEdgeOverlays.forEach((edgeLine) => {
+        edgeLine.visible = isXray;
+      });
+
+      // 2) Ensure internal components stay 100% opaque & apply selection highlight
+      Object.entries(partGroups).forEach(([id, group]) => {
+        const isSel = id === selectedPartId;
+        const partMeta = PARTS_DATA.find((p) => p.id === id);
+
+        group.traverse((child) => {
+          if (!child.isMesh || child.userData.isFood) return;
+          const mat = child.material;
+
+          // Internal parts are strictly opaque at all times
+          if (partMeta && partMeta.category === 'internal') {
+            mat.transparent = false;
+            mat.opacity = 1.0;
+            mat.depthWrite = true;
+          }
+
+          // Selection highlight
+          if (mat.emissive) {
+            if (isSel) {
+              mat.emissive.setHex(0x2563eb);
+              mat.emissiveIntensity = 0.42;
+            } else if (!(isXray && child.userData.isExternalShell) && child.userData.origEmissive) {
+              mat.emissive.copy(child.userData.origEmissive);
+              mat.emissiveIntensity = child.userData.origEmissiveIntensity || 0;
+            }
+          }
+          mat.needsUpdate = true;
+        });
+
+        // Pin styling
+        const pin = pinElements[id];
+        if (pin && partMeta) {
+          pin.classList.toggle('active', isSel);
+          pin.classList.remove('bg-slate-900', 'bg-amber-600', 'bg-blue-600');
+          if (isSel) {
+            pin.classList.add('bg-blue-600');
+          } else {
+            pin.classList.add(partMeta.category === 'internal' ? 'bg-amber-600' : 'bg-slate-900');
+          }
+        }
+      });
+    }
+
+    function setExplode(val) {
+      explodeTarget = Math.max(0, Math.min(1, val));
+      const pct = Math.round(explodeTarget * 100);
+      document.getElementById('explode-slider').value = pct;
+      document.getElementById('explode-value').textContent = `${pct}%`;
+
+      const btn = document.getElementById('btn-explode');
+      if (explodeTarget > 0.05) {
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('text-slate-700', 'hover:bg-slate-100');
+      } else {
+        btn.classList.remove('bg-blue-600', 'text-white');
+        btn.classList.add('text-slate-700', 'hover:bg-slate-100');
+      }
+    }
+
+    function setXray(active) {
+      isXray = active;
+      const btn = document.getElementById('btn-xray');
+      if (isXray) {
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('text-slate-700', 'hover:bg-slate-100');
+      } else {
+        btn.classList.remove('bg-blue-600', 'text-white');
+        btn.classList.add('text-slate-700', 'hover:bg-slate-100');
+      }
+      applyVisualStates();
+    }
+
+    function selectPart(partId, autoFocus = false) {
+      selectedPartId = partId;
+      const part = PARTS_DATA.find((p) => p.id === partId);
+      const card = document.getElementById('part-detail-card');
+
+      if (!part) {
+        card.classList.add('hidden');
+        applyVisualStates();
+        renderPartsList();
+        return;
+      }
+
+      // Auto-enable X-Ray if user selects an internal component while assembled
+      if (part.category === 'internal' && explodeTarget < 0.25 && !isXray) {
+        setXray(true);
+      }
+
+      document.getElementById('detail-num').textContent = part.num;
+      document.getElementById('detail-name').textContent = part.name;
+      const catEl = document.getElementById('detail-cat');
+      catEl.textContent = part.category === 'internal' ? 'Interno' : 'Externo';
+      catEl.className = part.category === 'internal'
+        ? 'inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800'
+        : 'inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200 text-slate-700';
+
+      document.getElementById('detail-material').textContent = part.material;
+      document.getElementById('detail-function').textContent = part.func;
+      document.getElementById('detail-safety').textContent = part.safety;
+      card.classList.remove('hidden');
+
+      if (autoFocus) {
+        const offset = part.explodedOffset.clone().multiplyScalar(explodeTarget);
+        const target = part.focusTarget.clone().add(offset);
+        const camPos = target.clone().add(part.focusCamOffset);
+        tweenCamera(camPos, target);
+      }
+
+      applyVisualStates();
+      renderPartsList();
+    }
+
+    // =========================================================================
+    // 9B. DELIVERY SIMULATION LOGIC
+    // =========================================================================
+    function setVoiceBubble(style, title, text) {
+      const bubble = document.getElementById('sim-voice-bubble');
+      const iconEl = document.getElementById('sim-voice-icon');
+      const titleEl = document.getElementById('sim-voice-title');
+      const textEl = document.getElementById('sim-voice-text');
+
+      bubble.classList.remove('hidden', 'border-blue-200', 'border-red-300', 'border-emerald-300');
+      iconEl.classList.remove('bg-blue-100', 'text-blue-700', 'bg-red-100', 'text-red-700', 'bg-emerald-100', 'text-emerald-700');
+      titleEl.classList.remove('text-blue-600', 'text-red-600', 'text-emerald-600');
+
+      if (style === 'error') {
+        bubble.classList.add('border-red-300');
+        iconEl.classList.add('bg-red-100', 'text-red-700');
+        iconEl.textContent = '⚠️';
+        titleEl.classList.add('text-red-600');
+      } else if (style === 'success') {
+        bubble.classList.add('border-emerald-300');
+        iconEl.classList.add('bg-emerald-100', 'text-emerald-700');
+        iconEl.textContent = '✅';
+        titleEl.classList.add('text-emerald-600');
+      } else {
+        bubble.classList.add('border-blue-200');
+        iconEl.classList.add('bg-blue-100', 'text-blue-700');
+        iconEl.textContent = '🤖';
+        titleEl.classList.add('text-blue-600');
+      }
+
+      titleEl.textContent = title;
+      textEl.textContent = text;
+    }
+
+    function setTrayLedColor(trayIdx, hexNum, intensity = 0.9) {
+      const leds = trayLedMeshes[trayIdx];
+      if (!leds) return;
+      leds.forEach((m) => {
+        m.material.color.setHex(hexNum);
+        m.material.emissive.setHex(hexNum);
+        m.material.emissiveIntensity = intensity;
+      });
+    }
+
+    function resetAllTrayLedsToDefault() {
+      for (let i = 0; i < 4; i++) {
+        setTrayLedColor(i, 0x0ea5e9, 0.8);
+        trayGroups[i].position.x = trayGroups[i].userData.baseX;
+      }
+    }
+
+    function clearSimFood() {
+      simFoodGroups.forEach((fg, idx) => {
+        if (fg && trayGroups[idx]) {
+          trayGroups[idx].remove(fg);
+        }
+      });
+      simFoodGroups = [null, null, null, null];
+    }
+
+    function startSimulation() {
+      if (simWrongTimer) { clearTimeout(simWrongTimer); simWrongTimer = null; }
+      if (simTurnTimer) { clearTimeout(simTurnTimer); simTurnTimer = null; }
+
+      // Ocultar de inmediato la tarjeta final y limpiar comida previa antes de actualizar materiales
+      document.getElementById('sim-complete-card').classList.add('hidden');
+      clearSimFood();
+
+      // Pick order: first time always Mesa #07 (Bandeja 2 VERDE), then rotate
+      const orderSequence = [1, 0, 2, 3];
+      currentOrder = SIM_ORDERS[orderSequence[simRunCount % orderSequence.length]];
+      simRunCount++;
+
+      simActive = true;
+      simPhase = 'approaching';
+      simWrongTrayIdx = -1;
+      simHoveredTrayIdx = -1;
+      simPickProgress = 0;
+
+      // Reset technical viewer modes cleanly
+      selectPart(null);
+      setExplode(0);
+      explodeCurrent = 0;
+      setXray(false);
+      showLabels = false;
+      pinsLayer.classList.add('hidden');
+      showDims = false;
+      dimsGroup.visible = false;
+      dimsLayer.classList.add('hidden');
+
+      // Hide technical UI & sidebar, show simulation UI
+      document.getElementById('cad-toolbar').classList.add('hidden');
+      document.getElementById('cam-presets-bar').classList.add('hidden');
+      document.getElementById('interaction-hint').classList.add('hidden');
+      document.getElementById('sim-topbar').classList.remove('hidden');
+      sidebarOpen = false;
+      updateSidebarVisibility();
+      btnOpenSidebar.classList.add('hidden');
+
+      // Place fast food on all 4 trays & show floor zone
+      for (let i = 0; i < 4; i++) {
+        trayGroups[i].position.x = trayGroups[i].userData.baseX;
+        const fg = buildFastFoodForTray(i);
+        trayGroups[i].add(fg);
+        simFoodGroups[i] = fg;
+        setTrayLedColor(i, SIM_ORDERS[i].hexNum, 0.45);
+      }
+      simFloorMarker.visible = true;
+
+      // Position robot in the back facing customer (+Z)
+      robotRoot.position.set(0, 0, -4.2);
+      robotRoot.rotation.set(0, 0, 0);
+      updateScreenCanvas('approaching', currentOrder);
+
+      // Lock static camera smoothly in front of customer
+      controls.enabled = false;
+      tweenCamera(SIM_CAM_POS, SIM_CAM_TARGET, 600);
+
+      document.getElementById('sim-status-badge').textContent = `En camino hacia Mesa #${currentOrder.table}...`;
+      setVoiceBubble('info', 'Altavoz ServiBot M-1', `Llevando pedido a la Mesa #${currentOrder.table}. Por favor espera un momento...`);
+    }
+
+    function handleSimTrayClick(trayIdx) {
+      if (!simActive || simPhase !== 'waiting') return;
+
+      if (trayIdx !== currentOrder.trayIdx) {
+        // WRONG TRAY
+        playSimSound('error');
+        simWrongTrayIdx = trayIdx;
+        setTrayLedColor(trayIdx, 0xef4444, 1.5);
+        updateScreenCanvas('wrong', currentOrder);
+        document.getElementById('sim-status-badge').textContent = '⚠ Bandeja incorrecta seleccionada';
+        setVoiceBubble(
+          'error',
+          'Alerta de Entrega — ServiBot M-1',
+          `⚠️ ¡Espera! Esa bandeja no es tu comida (pertenece a otra mesa). Retira tu pedido de la Bandeja ${currentOrder.trayNum} (color ${currentOrder.colorName}).`
+        );
+
+        if (simWrongTimer) clearTimeout(simWrongTimer);
+        simWrongTimer = setTimeout(() => {
+          if (!simActive || simPhase !== 'waiting') return;
+          simWrongTrayIdx = -1;
+          trayGroups[trayIdx].position.x = trayGroups[trayIdx].userData.baseX;
+          setTrayLedColor(trayIdx, SIM_ORDERS[trayIdx].hexNum, 0.55);
+          updateScreenCanvas('waiting', currentOrder);
+          document.getElementById('sim-status-badge').textContent = `Esperando retiro — Mesa #${currentOrder.table}`;
+          setVoiceBubble(
+            'info',
+            'Altavoz ServiBot M-1',
+            `¡Hola Mesa #${currentOrder.table}! Tu ${currentOrder.name} está en la Bandeja ${currentOrder.trayNum} (${currentOrder.colorName}). Toca esa bandeja para recogerlo.`
+          );
+        }, 2400);
+      } else {
+        // CORRECT TRAY
+        if (simWrongTimer) { clearTimeout(simWrongTimer); simWrongTimer = null; }
+        simWrongTrayIdx = -1;
+        playSimSound('success');
+        simPhase = 'picking';
+        simPickProgress = 0;
+
+        setTrayLedColor(trayIdx, 0x10b981, 1.4);
+        updateScreenCanvas('success', currentOrder);
+        document.getElementById('sim-status-badge').textContent = '✓ Pedido retirado — Sensor de peso OK';
+        setVoiceBubble(
+          'success',
+          'Altavoz ServiBot M-1',
+          '✅ ¡Gracias! Sensor de peso confirmado. ¡Buen provecho! Regresando a cocina...'
+        );
+
+        simTurnTimer = setTimeout(() => {
+          if (!simActive || simPhase !== 'picking') return;
+          simPhase = 'turning';
+          updateScreenCanvas('leaving');
+          document.getElementById('sim-status-badge').textContent = 'Regresando a cocina...';
+        }, 1500);
+      }
+    }
+
+    function exitSimulation() {
+      if (simWrongTimer) { clearTimeout(simWrongTimer); simWrongTimer = null; }
+      if (simTurnTimer) { clearTimeout(simTurnTimer); simTurnTimer = null; }
+      simActive = false;
+      simPhase = 'idle';
+      simWrongTrayIdx = -1;
+      simHoveredTrayIdx = -1;
+
+      clearSimFood();
+      simFloorMarker.visible = false;
+      robotRoot.position.set(0, 0, 0);
+      robotRoot.rotation.set(0, 0, 0);
+      resetAllTrayLedsToDefault();
+      updateScreenCanvas('default');
+
+      // Hide simulation UI
+      document.getElementById('sim-topbar').classList.add('hidden');
+      document.getElementById('sim-voice-bubble').classList.add('hidden');
+      document.getElementById('sim-complete-card').classList.add('hidden');
+
+      // Restore technical viewer UI & controls
+      document.getElementById('cad-toolbar').classList.remove('hidden');
+      document.getElementById('cam-presets-bar').classList.remove('hidden');
+      document.getElementById('interaction-hint').classList.remove('hidden');
+
+      showLabels = true;
+      pinsLayer.classList.remove('hidden');
+      const lblBtn = document.getElementById('btn-labels');
+      lblBtn.classList.add('bg-blue-600', 'text-white');
+      lblBtn.classList.remove('text-slate-700');
+
+      controls.enabled = true;
+      sidebarOpen = true;
+      updateSidebarVisibility();
+      tweenCamera(CAM_PRESETS.iso.pos, CAM_PRESETS.iso.target, 600);
+    }
+
+    // =========================================================================
+    // 10. RAYCASTING (CLICK & HOVER ON 3D MESHES)
+    // =========================================================================
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownPos = { x: 0, y: 0 };
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      if (dist > 6) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(robotRoot.children, true).filter((h) => h.object.isMesh);
+
+      if (simActive) {
+        if (simPhase === 'waiting' && hits.length > 0) {
+          const trayHit = hits.find((h) => typeof h.object.userData.trayIndex === 'number');
+          if (trayHit) {
+            handleSimTrayClick(trayHit.object.userData.trayIndex);
+          }
+        }
+        return;
+      }
+
+      if (hits.length > 0) {
+        // In X-Ray mode, prefer hitting internal parts if ray passes through translucent outer shell
+        let targetHit = hits[0];
+        if (isXray) {
+          const internalHit = hits.find((h) => !h.object.userData.isExternalShell);
+          if (internalHit) targetHit = internalHit;
+        }
+        const hitPartId = targetHit.object.userData.partId;
+        if (hitPartId) {
+          switchTab('parts');
+          if (!sidebarOpen) {
+            sidebarOpen = true;
+            updateSidebarVisibility();
+          }
+          selectPart(hitPartId, false);
+        }
+      }
+    });
+
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(robotRoot.children, true).filter((h) => h.object.isMesh);
+
+      if (simActive) {
+        const trayHit = simPhase === 'waiting' ? hits.find((h) => typeof h.object.userData.trayIndex === 'number') : null;
+        simHoveredTrayIdx = trayHit ? trayHit.object.userData.trayIndex : -1;
+        canvasMount.style.cursor = trayHit ? 'pointer' : 'default';
+        return;
+      }
+
+      canvasMount.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
+    });
+
+    // =========================================================================
+    // 11. UI EVENT LISTENERS & SIDEBAR OPEN BY DEFAULT
+    // =========================================================================
+    document.getElementById('btn-start-sim').addEventListener('click', startSimulation);
+    document.getElementById('btn-exit-sim').addEventListener('click', exitSimulation);
+    document.getElementById('btn-sim-again').addEventListener('click', startSimulation);
+    document.getElementById('btn-sim-back').addEventListener('click', exitSimulation);
+
+    document.getElementById('btn-explode').addEventListener('click', () => {
+      setExplode(explodeTarget > 0.1 ? 0 : 1);
+    });
+
+    document.getElementById('explode-slider').addEventListener('input', (e) => {
+      setExplode(parseFloat(e.target.value) / 100);
+    });
+
+    document.getElementById('btn-xray').addEventListener('click', () => {
+      setXray(!isXray);
+    });
+
+    document.getElementById('btn-labels').addEventListener('click', (e) => {
+      showLabels = !showLabels;
+      pinsLayer.classList.toggle('hidden', !showLabels);
+      const btn = e.currentTarget;
+      btn.classList.toggle('bg-blue-600', showLabels);
+      btn.classList.toggle('text-white', showLabels);
+      btn.classList.toggle('text-slate-700', !showLabels);
+    });
+
+    document.getElementById('btn-dims').addEventListener('click', (e) => {
+      showDims = !showDims;
+      dimsGroup.visible = showDims;
+      dimsLayer.classList.toggle('hidden', !showDims);
+      const btn = e.currentTarget;
+      btn.classList.toggle('bg-blue-600', showDims);
+      btn.classList.toggle('text-white', showDims);
+      btn.classList.toggle('text-slate-700', !showDims);
+    });
+
+    // Camera Presets
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.cam;
+        const preset = CAM_PRESETS[key];
+        if (!preset) return;
+        tweenCamera(preset.pos, preset.target);
+
+        document.querySelectorAll('.cam-btn').forEach((b) => {
+          b.classList.remove('bg-blue-600', 'text-white');
+          b.classList.add('text-slate-600', 'hover:bg-slate-100');
+        });
+        btn.classList.add('bg-blue-600', 'text-white');
+        btn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+      });
+    });
+
+    // Sidebar Tabs
+    function switchTab(tab) {
+      const isParts = tab === 'parts';
+      document.getElementById('panel-parts').classList.toggle('hidden', !isParts);
+      document.getElementById('panel-specs').classList.toggle('hidden', isParts);
+
+      const tParts = document.getElementById('tab-parts');
+      const tSpecs = document.getElementById('tab-specs');
+      tParts.className = isParts
+        ? 'py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs transition-all'
+        : 'py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition-all';
+      tSpecs.className = !isParts
+        ? 'py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs transition-all'
+        : 'py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition-all';
+    }
+
+    document.getElementById('tab-parts').addEventListener('click', () => switchTab('parts'));
+    document.getElementById('tab-specs').addEventListener('click', () => switchTab('specs'));
+
+    // Detail Card Buttons
+    document.getElementById('btn-close-detail').addEventListener('click', () => selectPart(null));
+    document.getElementById('btn-focus-part').addEventListener('click', () => {
+      if (selectedPartId) selectPart(selectedPartId, true);
+    });
+    document.getElementById('btn-reset-view').addEventListener('click', () => {
+      tweenCamera(CAM_PRESETS.iso.pos, CAM_PRESETS.iso.target);
+    });
+
+    // Sidebar Open by Default + Toggleable
+    const sidebar = document.getElementById('inspector-sidebar');
+    const btnOpenSidebar = document.getElementById('btn-open-sidebar');
+    const btnHideSidebar = document.getElementById('btn-hide-sidebar');
+    let sidebarOpen = true; // ALWAYS OPEN BY DEFAULT
+
+    function updateSidebarVisibility() {
+      if (sidebarOpen) {
+        sidebar.classList.remove('hidden');
+        sidebar.style.transform = 'translateX(0)';
+        btnOpenSidebar.classList.add('hidden');
+      } else {
+        sidebar.classList.add('hidden');
+        btnOpenSidebar.classList.remove('hidden');
+      }
+      // Smoothly recalculate Three.js viewport so robot stays centered
+      requestAnimationFrame(onResize);
+    }
+
+    btnHideSidebar.addEventListener('click', () => {
+      sidebarOpen = false;
+      updateSidebarVisibility();
+    });
+
+    btnOpenSidebar.addEventListener('click', () => {
+      sidebarOpen = true;
+      updateSidebarVisibility();
+    });
+
+    // =========================================================================
+    // 12. RESIZE & ANIMATION LOOP
+    // =========================================================================
+    function onResize() {
+      const w = canvasMount.clientWidth;
+      const h = canvasMount.clientHeight;
+      if (w === 0 || h === 0) return;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+    window.addEventListener('resize', onResize);
+
+    const tempVec = new THREE.Vector3();
+
+    function projectToScreen(vec3) {
+      tempVec.copy(vec3).project(camera);
+      return {
+        x: (tempVec.x * 0.5 + 0.5) * canvasMount.clientWidth,
+        y: (-tempVec.y * 0.5 + 0.5) * canvasMount.clientHeight,
+        visible: tempVec.z < 1
+      };
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // Smooth Exploded View interpolation
+      explodeCurrent += (explodeTarget - explodeCurrent) * 0.1;
+      PARTS_DATA.forEach((p) => {
+        const g = partGroups[p.id];
+        if (g) {
+          g.position.copy(p.explodedOffset).multiplyScalar(explodeCurrent);
+        }
+      });
+
+      // Subtle mechanical animations
+      if (lidarTurret) lidarTurret.rotation.y += 0.04;
+      if (coolingFan) coolingFan.rotation.z += 0.18;
+
+      // Delivery Simulation State Machine Animation
+      if (simActive) {
+        const nowSec = performance.now() * 0.001;
+
+        if (simPhase === 'approaching') {
+          const targetZ = 0.25;
+          const speed = 0.048;
+          robotRoot.position.z += speed;
+          driveWheels.forEach((w) => { w.rotation.x += 0.16; });
+
+          if (robotRoot.position.z >= targetZ) {
+            robotRoot.position.z = targetZ;
+            simPhase = 'waiting';
+            playSimSound('arrive');
+            updateScreenCanvas('waiting', currentOrder);
+            for (let i = 0; i < 4; i++) {
+              setTrayLedColor(i, SIM_ORDERS[i].hexNum, i === currentOrder.trayIdx ? 1.3 : 0.55);
+            }
+            document.getElementById('sim-status-badge').textContent = `Esperando retiro — Mesa #${currentOrder.table}`;
+            setVoiceBubble(
+              'info',
+              'Altavoz ServiBot M-1',
+              `¡Hola Mesa #${currentOrder.table}! Tu ${currentOrder.name} está en la Bandeja ${currentOrder.trayNum} (${currentOrder.colorName}). Toca esa bandeja para recogerlo.`
+            );
+          }
+        } else if (simPhase === 'waiting') {
+          // Pulse target tray LED gently; highlight hovered tray; shake wrong tray
+          for (let i = 0; i < 4; i++) {
+            if (i === simWrongTrayIdx) {
+              trayGroups[i].position.x = Math.sin(nowSec * 45) * 0.012;
+              setTrayLedColor(i, 0xef4444, 1.2 + Math.sin(nowSec * 20) * 0.5);
+            } else {
+              trayGroups[i].position.x = trayGroups[i].userData.baseX;
+              const isTarget = i === currentOrder.trayIdx;
+              const isHovered = i === simHoveredTrayIdx;
+              const intensity = isTarget
+                ? 1.1 + Math.sin(nowSec * 5.5) * 0.45
+                : isHovered ? 1.15 : 0.5;
+              setTrayLedColor(i, SIM_ORDERS[i].hexNum, intensity);
+            }
+          }
+        } else if (simPhase === 'picking') {
+          const fg = simFoodGroups[currentOrder.trayIdx];
+          if (fg && simPickProgress < 1) {
+            simPickProgress = Math.min(1, simPickProgress + 0.035);
+            fg.position.y = simPickProgress * 0.24;
+            const s = Math.max(0.01, 1 - simPickProgress);
+            fg.scale.set(s, s, s);
+            if (simPickProgress >= 1) fg.visible = false;
+          }
+        } else if (simPhase === 'turning') {
+          robotRoot.rotation.y += 0.045;
+          driveWheels[0].rotation.x += 0.08;
+          driveWheels[1].rotation.x -= 0.08;
+          if (robotRoot.rotation.y >= Math.PI) {
+            robotRoot.rotation.y = Math.PI;
+            simPhase = 'leaving';
+          }
+        } else if (simPhase === 'leaving') {
+          robotRoot.position.z -= 0.052;
+          driveWheels.forEach((w) => { w.rotation.x += 0.16; });
+          if (robotRoot.position.z <= -4.6) {
+            simPhase = 'done';
+            document.getElementById('sim-voice-bubble').classList.add('hidden');
+            document.getElementById('sim-complete-card').classList.remove('hidden');
+          }
+        }
+      }
+
+      // Camera smooth tween
+      if (camTween) {
+        const elapsed = performance.now() - camTween.startTime;
+        const t = Math.min(1, elapsed / camTween.duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        camera.position.lerpVectors(camTween.startPos, camTween.endPos, ease);
+        controls.target.lerpVectors(camTween.startTarget, camTween.endTarget, ease);
+        if (t >= 1) camTween = null;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+
+      // Update 2D Pin Overlays
+      if (showLabels) {
+        PARTS_DATA.forEach((p) => {
+          const pin = pinElements[p.id];
+          const g = partGroups[p.id];
+          const worldAnchor = p.anchorLocal.clone().add(g.position);
+          const proj = projectToScreen(worldAnchor);
+
+          if (proj.visible) {
+            pin.style.display = 'flex';
+            pin.style.left = `${proj.x}px`;
+            pin.style.top = `${proj.y}px`;
+            const isDimmed = p.category === 'internal' && explodeCurrent < 0.15 && !isXray && selectedPartId !== p.id;
+            pin.style.opacity = isDimmed ? '0.45' : '1';
+          } else {
+            pin.style.display = 'none';
+          }
+        });
+      }
+
+      // Update 2D Dimension Labels
+      if (showDims) {
+        dimLabelEls.forEach(({ el, pos }) => {
+          const proj = projectToScreen(pos);
+          if (proj.visible) {
+            el.style.display = 'block';
+            el.style.left = `${proj.x}px`;
+            el.style.top = `${proj.y}px`;
+          } else {
+            el.style.display = 'none';
+          }
+        });
+      }
+    }
+
+    // Initialize UI & start loop
+    renderPartsList();
+    renderFunctionsList();
+    applyVisualStates();
+    updateSidebarVisibility();
+
+    let animLoopStarted = false;
+    function startAppLoop() {
+      if (animLoopStarted) return;
+      animLoopStarted = true;
+      onResize();
+      animate();
+    }
+
+    window.onload = startAppLoop;
+    if (document.readyState === 'complete') {
+      startAppLoop();
+    }
+  </script>
+</body>
+</html>
